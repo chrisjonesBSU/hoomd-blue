@@ -78,8 +78,12 @@ class EvaluatorPairTable
 
         param_type(pybind11::dict v, bool managed = false)
             {
-            const auto V_py = v["U"].cast<pybind11::array_t<Scalar>>().unchecked<1>();
-            const auto F_py = v["F"].cast<pybind11::array_t<Scalar>>().unchecked<1>();
+            // Keep the converted arrays alive: with Scalar = float the cast makes a
+            // temporary copy, and an unchecked view of it would dangle.
+            const auto V_arr = v["U"].cast<pybind11::array_t<Scalar>>();
+            const auto V_py = V_arr.unchecked<1>();
+            const auto F_arr = v["F"].cast<pybind11::array_t<Scalar>>();
+            const auto F_py = F_arr.unchecked<1>();
 
             if (V_py.size() != F_py.size())
                 {

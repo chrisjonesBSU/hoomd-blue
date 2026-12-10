@@ -113,8 +113,12 @@ void BondTablePotential::setParamsPython(std::string type, pybind11::dict params
     Scalar r_min = params["r_min"].cast<Scalar>();
     Scalar r_max = params["r_max"].cast<Scalar>();
 
-    const auto V_py = params["U"].cast<pybind11::array_t<Scalar>>().unchecked<1>();
-    const auto F_py = params["F"].cast<pybind11::array_t<Scalar>>().unchecked<1>();
+    // Keep the converted arrays alive: with Scalar = float the cast makes a
+    // temporary copy, and an unchecked view of it would dangle.
+    const auto V_arr = params["U"].cast<pybind11::array_t<Scalar>>();
+    const auto V_py = V_arr.unchecked<1>();
+    const auto F_arr = params["F"].cast<pybind11::array_t<Scalar>>();
+    const auto F_py = F_arr.unchecked<1>();
 
     std::vector<Scalar> V(V_py.size());
     std::vector<Scalar> F(F_py.size());

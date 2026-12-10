@@ -95,8 +95,12 @@ void TableAngleForceCompute::setParamsPython(std::string type, pybind11::dict pa
     {
     auto type_id = m_angle_data->getTypeByName(type);
 
-    const auto V_py = params["U"].cast<pybind11::array_t<Scalar>>().unchecked<1>();
-    const auto T_py = params["tau"].cast<pybind11::array_t<Scalar>>().unchecked<1>();
+    // Keep the converted arrays alive: with Scalar = float the cast makes a
+    // temporary copy, and an unchecked view of it would dangle.
+    const auto V_arr = params["U"].cast<pybind11::array_t<Scalar>>();
+    const auto V_py = V_arr.unchecked<1>();
+    const auto T_arr = params["tau"].cast<pybind11::array_t<Scalar>>();
+    const auto T_py = T_arr.unchecked<1>();
 
     std::vector<Scalar> V(V_py.size());
     std::vector<Scalar> T(T_py.size());
