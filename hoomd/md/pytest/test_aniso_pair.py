@@ -250,15 +250,12 @@ def _valid_params(particle_types=["A", "B"]):
                 "epsilon": [0.5, 0.25, 0.1],
                 "lperp": [0.5, 0.45, 0.3],
                 "lpar": [0.7, 0.2, 0.375],
-                "e_i_perp": [1.0, 1.0, 1.0],
-                "e_i_par": [1.0, 1.0, 1.0],
-                "e_j_perp": [1.0, 1.0, 1.0],
-                "e_j_par": [1.0, 1.0, 1.0],
                 "mu": [1.0, 1.0, 1.0],
                 "upsilon": [0.5, 0.5, 0.5],
             },
             2,
-        )
+        ),
+        "shape": ({"e_perp": [1.0, 0.2], "e_par": [1.0, 0.5]}, 1),
     }
 
     valid_params_list.append(
@@ -543,6 +540,55 @@ def test_aniso_force_computes(make_two_particle_simulation, aniso_forces_and_ene
                 rtol=5e-6,
                 atol=1e-6,
             )
+
+
+def test_gay_berne_full_mixed_type_order(simulation_factory):
+    """Each particle in a mixed pair uses the well depths of its own type.
+
+    The forces, torques, and energies on each particle must not depend on which
+    particle of an A-B pair has the lower index.
+    """
+    positions = [[0.0, 0.0, 0.1], [0.3, 0.2, 2.2]]
+    orientations = [
+        [0.86615809, 0.4997701, 0.0, 0.0],
+        [0.70738827, 0.0, 0.0, 0.70682518],
+    ]
+
+    def compute(order):
+        snap = hoomd.Snapshot()
+        if snap.communicator.rank == 0:
+            snap.configuration.box = [10, 10, 10, 0, 0, 0]
+            snap.particles.N = 2
+            snap.particles.types = ["A", "B"]
+            snap.particles.typeid[:] = [0, 1] if order == "AB" else [1, 0]
+            index = [0, 1] if order == "AB" else [1, 0]
+            snap.particles.position[:] = [positions[i] for i in index]
+            snap.particles.orientation[:] = [orientations[i] for i in index]
+            snap.particles.moment_inertia[:] = [1.0, 1.0, 1.0]
+        sim = simulation_factory(snap)
+        pot = md.pair.aniso.GayBerneFull(
+            nlist=md.nlist.Cell(buffer=0.4), default_r_cut=4.0
+        )
+        params = dict(epsilon=1.0, lperp=0.5, lpar=1.5, mu=2.0, upsilon=1.0)
+        for pair in [("A", "A"), ("A", "B"), ("B", "B")]:
+            pot.params[pair] = params
+        pot.shape["A"] = dict(e_perp=0.2, e_par=1.0)
+        pot.shape["B"] = dict(e_perp=1.0, e_par=0.5)
+        sim.operations.integrator = make_langevin_integrator(pot)
+        sim.run(0)
+        forces, torques, energies = pot.forces, pot.torques, pot.energies
+        if forces is None:
+            return None
+        # Return values in the A, B order.
+        index = [0, 1] if order == "AB" else [1, 0]
+        return forces[index], torques[index], energies[index]
+
+    ab = compute("AB")
+    ba = compute("BA")
+    if ab is not None:
+        assert abs(ab[2][0]) > 1e-3
+        for value_ab, value_ba in zip(ab, ba):
+            np.testing.assert_allclose(value_ab, value_ba, rtol=1e-6, atol=1e-9)
 
 
 @pytest.mark.parametrize("pair_potential_spec", _valid_params(), ids=PotentialId())

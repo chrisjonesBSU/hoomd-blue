@@ -433,25 +433,28 @@ class GayBerneFull(AnisotropicPair):
     the sum of the well-depth tensors, and
     :math:`\ell_{\mathrm{shape}} = (\ell_\perp^2 + \ell_\parallel^2)\,\ell_\perp`.
 
+    The well depths :math:`\varepsilon_{k,\perp}` and
+    :math:`\varepsilon_{k,\parallel}` are properties of each particle and are
+    set per particle type in `shape <GayBerneFull.shape>`, so in a pair of two
+    different types each particle uses the well depths of its own type. The
+    remaining parameters are set per type pair in `params`.
+
     When :math:`\varepsilon_{k,\perp} = \varepsilon_{k,\parallel} = 1` (the
-    defaults), :math:`\chi` reduces to a constant and the potential is
-    equivalent to `GayBerne` with a scalar :math:`\varepsilon`.
+    defaults), :math:`\chi` reduces to a constant and the well depth no longer
+    depends on orientation. This is not equivalent to `GayBerne`, which has no
+    :math:`\eta` factor.
 
     Example::
 
         nl = nlist.Cell()
         gay_berne_full = md.pair.aniso.GayBerneFull(nlist=nl, default_r_cut=2.5)
 
-        # Scalar-epsilon behaviour (all e_* default to 1.0):
-        gay_berne_full.params[('A', 'A')] = dict(epsilon=1.0, lperp=0.45, lpar=0.5)
-
-        # Full orientation-dependent well depth:
         gay_berne_full.params[('A', 'A')] = dict(
-            epsilon=1.0, lperp=0.45, lpar=0.5,
-            e_i_perp=0.2, e_i_par=1.0,
-            e_j_perp=0.2, e_j_par=1.0,
-            mu=1.0, upsilon=1.0,
+            epsilon=1.0, lperp=0.45, lpar=0.5, mu=1.0, upsilon=1.0
         )
+
+        # Orientation-dependent well depth (both default to 1.0):
+        gay_berne_full.shape['A'] = dict(e_perp=0.2, e_par=1.0)
 
     {inherited}
 
@@ -469,17 +472,6 @@ class GayBerneFull(AnisotropicPair):
           perpendicular to the particle symmetry axis :math:`[\mathrm{length}]`.
         * ``lpar`` (`float`, **required**) - :math:`\ell_\parallel`, semiaxis
           parallel to the particle symmetry axis :math:`[\mathrm{length}]`.
-        * ``e_i_perp`` (`float`, *optional*) - well depth of the first particle
-          type perpendicular to its axis, :math:`\varepsilon_{i,\perp}`
-          :math:`[\mathrm{energy}]`. Default: ``1.0``.
-        * ``e_i_par`` (`float`, *optional*) - well depth of the first particle
-          type parallel to its axis, :math:`\varepsilon_{i,\parallel}`
-          :math:`[\mathrm{energy}]`. Default: ``1.0``.
-        * ``e_j_perp`` (`float`, *optional*) - well depth of the second particle
-          type perpendicular to its axis :math:`[\mathrm{energy}]`.
-          Default: ``1.0``.
-        * ``e_j_par`` (`float`, *optional*) - well depth of the second particle
-          type parallel to its axis :math:`[\mathrm{energy}]`. Default: ``1.0``.
         * ``mu`` (`float`, *optional*) - exponent controlling orientational
           dependence of the well depth. Default: ``1.0``.
         * ``upsilon`` (`float`, *optional*) - exponent :math:`\upsilon`
@@ -488,6 +480,20 @@ class GayBerneFull(AnisotropicPair):
 
         Type: `TypeParameter` [`tuple` [``particle_type``, ``particle_type``],
         `dict`]
+
+    .. py:attribute:: shape
+
+        The well depths of each particle type. The dictionary has the
+        following keys:
+
+        * ``e_perp`` (`float`, *optional*) - well depth perpendicular to the
+          particle symmetry axis (side-by-side), :math:`\varepsilon_\perp`
+          :math:`[\mathrm{dimensionless}]`. Default: ``1.0``.
+        * ``e_par`` (`float`, *optional*) - well depth parallel to the
+          particle symmetry axis (end-to-end), :math:`\varepsilon_\parallel`
+          :math:`[\mathrm{dimensionless}]`. Default: ``1.0``.
+
+        Type: `TypeParameter` [``particle_type``, `dict`]
     """
 
     _cpp_class_name = "AnisoPotentialPairGBFull"
@@ -504,16 +510,17 @@ class GayBerneFull(AnisotropicPair):
                 epsilon=float,
                 lperp=float,
                 lpar=float,
-                e_i_perp=1.0,
-                e_i_par=1.0,
-                e_j_perp=1.0,
-                e_j_par=1.0,
                 mu=1.0,
                 upsilon=1.0,
                 len_keys=2,
             ),
         )
-        self._add_typeparam(params)
+        shape = TypeParameter(
+            "shape",
+            "particle_types",
+            TypeParameterDict(e_perp=1.0, e_par=1.0, len_keys=1),
+        )
+        self._extend_typeparam((params, shape))
 
     @log(category="object")
     def type_shapes(self):

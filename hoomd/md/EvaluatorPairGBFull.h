@@ -38,8 +38,12 @@ namespace md
  * Full Gay-Berne potential for identical uniaxial particles, with
  * orientation-dependent well depth (eta and chi factors) matching the
  * Brown et al. (2009) formulation.
- * When e_i_perp == e_i_par == e_j_perp == e_j_par == 1, chi reduces to a
- * constant.
+ *
+ * Shape and energy parameters (epsilon, lperp, lpar, mu, upsilon) are per type
+ * pair. The well depths (e_perp, e_par) belong to each particle and are per
+ * type (shape_type), so each particle in a mixed pair always uses its own
+ * values regardless of evaluation order. When all well depths are 1, chi
+ * reduces to a constant.
  */
 
 class EvaluatorPairGBFull
@@ -50,10 +54,6 @@ class EvaluatorPairGBFull
         Scalar epsilon;   //!< Overall energy scale.
         Scalar lperp;     //!< Semiaxis length perpendicular to the particle orientation.
         Scalar lpar;      //!< Semiaxis length parallel to the particle orientation.
-        Scalar e_i_perp;  //!< Well depth of particle i perpendicular to its axis.
-        Scalar e_i_par;   //!< Well depth of particle i parallel to its axis.
-        Scalar e_j_perp;  //!< Well depth of particle j perpendicular to its axis.
-        Scalar e_j_par;   //!< Well depth of particle j parallel to its axis.
         Scalar mu;        //!< Exponent for orientational dependence of well depth.
         Scalar upsilon;   //!< Exponent for shape-anisotropy prefactor.
 
@@ -70,10 +70,6 @@ class EvaluatorPairGBFull
             epsilon  = 0;
             lperp    = 0;
             lpar     = 0;
-            e_i_perp = 1;
-            e_i_par  = 1;
-            e_j_perp = 1;
-            e_j_par  = 1;
             mu       = 1;
             upsilon  = Scalar(1.0);
             }
@@ -85,10 +81,6 @@ class EvaluatorPairGBFull
             epsilon  = v["epsilon"].cast<Scalar>();
             lperp    = v["lperp"].cast<Scalar>();
             lpar     = v["lpar"].cast<Scalar>();
-            e_i_perp = v.contains("e_i_perp") ? v["e_i_perp"].cast<Scalar>() : Scalar(1.0);
-            e_i_par  = v.contains("e_i_par")  ? v["e_i_par"].cast<Scalar>()  : Scalar(1.0);
-            e_j_perp = v.contains("e_j_perp") ? v["e_j_perp"].cast<Scalar>() : Scalar(1.0);
-            e_j_par  = v.contains("e_j_par")  ? v["e_j_par"].cast<Scalar>()  : Scalar(1.0);
             mu       = v.contains("mu")       ? v["mu"].cast<Scalar>()       : Scalar(1.0);
             upsilon  = v.contains("upsilon")  ? v["upsilon"].cast<Scalar>()  : Scalar(1.0);
             }
@@ -99,10 +91,6 @@ class EvaluatorPairGBFull
             v["epsilon"]  = epsilon;
             v["lperp"]    = lperp;
             v["lpar"]     = lpar;
-            v["e_i_perp"] = e_i_perp;
-            v["e_i_par"]  = e_i_par;
-            v["e_j_perp"] = e_j_perp;
-            v["e_j_par"]  = e_j_par;
             v["mu"]       = mu;
             v["upsilon"]  = upsilon;
             return v;
@@ -116,21 +104,33 @@ class EvaluatorPairGBFull
         __attribute__((aligned(16)));
 #endif
 
+    //! Per-type well depths of a particle.
     struct shape_type
         {
+        Scalar e_perp; //!< Well depth perpendicular to the particle symmetry axis.
+        Scalar e_par;  //!< Well depth parallel to the particle symmetry axis.
+
         DEVICE void load_shared(char*& ptr, unsigned int& available_bytes) { }
 
         HOSTDEVICE void allocate_shared(char*& ptr, unsigned int& available_bytes) const { }
 
-        HOSTDEVICE shape_type() { }
+        HOSTDEVICE shape_type() : e_perp(1), e_par(1) { }
 
 #ifndef __NVCC__
 
-        shape_type(pybind11::object shape_params, bool managed) { }
+        shape_type(pybind11::object shape_params, bool managed)
+            {
+            pybind11::dict v = shape_params;
+            e_perp = v["e_perp"].cast<Scalar>();
+            e_par = v["e_par"].cast<Scalar>();
+            }
 
         pybind11::object toPython()
             {
-            return pybind11::none();
+            pybind11::dict v;
+            v["e_perp"] = e_perp;
+            v["e_par"] = e_par;
+            return v;
             }
 #endif
 
@@ -145,16 +145,15 @@ class EvaluatorPairGBFull
                                    const Scalar _rcutsq,
                                    const param_type& _params)
         : dr(_dr), rcutsq(_rcutsq), qi(_qi), qj(_qj), epsilon(_params.epsilon),
-          lperp(_params.lperp), lpar(_params.lpar),
-          e_i_perp(_params.e_i_perp), e_i_par(_params.e_i_par),
-          e_j_perp(_params.e_j_perp), e_j_par(_params.e_j_par),
+          lperp(_params.lperp), lpar(_params.lpar), e_i_perp(1), e_i_par(1), e_j_perp(1),
+          e_j_par(1),
           mu(_params.mu), upsilon(_params.upsilon)
         {
         }
 
     HOSTDEVICE static bool needsShape()
         {
-        return false;
+        return true;
         }
 
     HOSTDEVICE static bool needsTags()
@@ -172,7 +171,14 @@ class EvaluatorPairGBFull
         return true;
         }
 
-    HOSTDEVICE void setShape(const shape_type* shapei, const shape_type* shapej) { }
+    //! Set the per-particle well depths of particles i and j.
+    HOSTDEVICE void setShape(const shape_type* shapei, const shape_type* shapej)
+        {
+        e_i_perp = shapei->e_perp;
+        e_i_par = shapei->e_par;
+        e_j_perp = shapej->e_perp;
+        e_j_par = shapej->e_par;
+        }
 
     HOSTDEVICE void setTags(unsigned int tagi, unsigned int tagj) { }
 
@@ -397,7 +403,7 @@ class EvaluatorPairGBFull
         }
     static std::string getShapeParamName()
         {
-        return "shape";
+        return "Shape";
         }
     std::string getShapeSpec() const
         {
@@ -416,10 +422,10 @@ class EvaluatorPairGBFull
     Scalar epsilon;
     Scalar lperp;
     Scalar lpar;
-    Scalar e_i_perp;
-    Scalar e_i_par;
-    Scalar e_j_perp;
-    Scalar e_j_par;
+    Scalar e_i_perp; //!< Well depth of particle i perpendicular to its axis.
+    Scalar e_i_par;  //!< Well depth of particle i parallel to its axis.
+    Scalar e_j_perp; //!< Well depth of particle j perpendicular to its axis.
+    Scalar e_j_par;  //!< Well depth of particle j parallel to its axis.
     Scalar mu;
     Scalar upsilon;
     };
